@@ -1,0 +1,22 @@
+[gd_scene format=3 uid="uid://b8c8h57br7gd"]
+
+[ext_resource type="Script" uid="uid://c05x8b2ggiuep" path="res://FireZone.cs" id="1_q1abg"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_wxagc"]
+size = Vector2(64, 210)
+
+[node name="FireZone" type="Area2D" unique_id=1187386025]
+script = ExtResource("1_q1abg")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=402562521]
+position = Vector2(0, -105)
+shape = SubResource("RectangleShape2D_wxagc")
+
+[node name="WarningZone" type="Polygon2D" parent="." unique_id=1531949168]
+color = Color(0.9411765, 0.6313726, 0.27450982, 1)
+polygon = PackedVector2Array(-32, -8, 32, -8, 32, 0, -32, 0)
+
+[node name="FirePillar" type="Polygon2D" parent="." unique_id=1815710220]
+visible = false
+color = Color(0.9372549, 0.4, 0.16470589, 1)
+polygon = PackedVector2Array(-32, 0, -32, -210, 32, -210, 32, 0)

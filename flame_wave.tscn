@@ -1,0 +1,13 @@
+[gd_scene format=3 uid="uid://ncjt2lr7tcbd"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_pl2qr"]
+size = Vector2(60, 40)
+
+[node name="FlameWave" type="Area2D" unique_id=1991576061]
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1399682717]
+shape = SubResource("RectangleShape2D_pl2qr")
+
+[node name="Fire" type="Polygon2D" parent="." unique_id=1156620163]
+color = Color(0.9372549, 0.4, 0.16470589, 1)
+polygon = PackedVector2Array(-19, 0, -12, -23, -5, -14, 4, -36, 19, 0)
