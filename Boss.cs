@@ -15,6 +15,9 @@ public partial class Boss : CharacterBody2D
 	private Sprite2D bossSprite;
 	private AnimatedSprite2D bossAnimatedSprite;
 	private Area2D bossHitbox;
+	// Godot нумерует кадры с нуля. Контакт приходится на кадры 38 и 39 листа.
+	private const int HitStart = 37;
+	private const int HitEnd = 38;
 	private bool playerHitThisAttack = false;
 	private float attackDirection = 1f;
 	private enum BossState
@@ -63,26 +66,33 @@ private float attackCooldownTimer = 0f;
 	}	
 	
 
+private bool IsAttackPlaying =>
+	!isDead && !isTransitioning &&
+	currentState == BossState.Attacking &&
+	bossAnimatedSprite.Animation == "attack" &&
+	bossAnimatedSprite.IsPlaying();
+
+private bool InHitWindow =>
+	IsAttackPlaying && bossAnimatedSprite.Frame >= HitStart &&
+	bossAnimatedSprite.Frame <= HitEnd;
+
 private void OnBossHit(Node2D body)
 {
-	if (body == player &&
-		currentState == BossState.Attacking &&
-		bossAnimatedSprite.Animation == "attack" &&
-		bossAnimatedSprite.Frame >= 4 &&
-		bossAnimatedSprite.Frame <= 5 &&
-		!playerHitThisAttack)
-	{
-		playerHitThisAttack = true;
+	if (body != player || body is not Player knight || knight.IsDead ||
+		playerHitThisAttack || !InHitWindow)
+		return;
 
-		GD.Print("Босс попал по рыцарю!");
-
-		if (body is Player knight)
-		{
-			knight.TakeDamage(30);
-		}
-	}
+	playerHitThisAttack = true;
+	knight.TakeDamage(30);
 }
 
+private void CheckAttackContact()
+{
+	// Игрок мог оказаться в области ещё до начала активного кадра.
+	if (InHitWindow && !playerHitThisAttack && bossHitbox.Monitoring &&
+		bossHitbox.OverlapsBody(player))
+		OnBossHit(player);
+}
 
 public override void _PhysicsProcess(double delta)
 {
@@ -149,19 +159,8 @@ if (player is Player knight && knight.IsDead)
 	
 attackTimer = Mathf.Max(0f, attackTimer - (float)delta);
 
-bool swordActive =
-	currentState == BossState.Attacking &&
-	bossAnimatedSprite.Animation == "attack" &&
-	bossAnimatedSprite.IsPlaying() &&
-	bossAnimatedSprite.Frame >= 4 &&
-	bossAnimatedSprite.Frame <= 5;
+CheckAttackContact();
 
-bossHitbox.SetDeferred(
-	Area2D.PropertyName.Monitoring,
-	swordActive
-);
-
-	
 float distance = player.GlobalPosition.X - GlobalPosition.X;
 
 float hitDirection = currentState == BossState.Attacking
@@ -169,8 +168,8 @@ float hitDirection = currentState == BossState.Attacking
 	: (distance < 0f ? -1f : 1f);
 
 bossHitbox.Position = new Vector2(
-	150f * hitDirection,
-	-200f
+	297f * hitDirection,
+	-150f
 );
 
 
@@ -178,24 +177,19 @@ attackCooldownTimer = Mathf.Max(
 	0f,
 	attackCooldownTimer - (float)delta
 );
-
-if (Mathf.Abs(distance) <= AttackRange &&
+if (currentState == BossState.Recovering &&
 	attackCooldownTimer <= 0f)
 {
-	currentState = BossState.Attacking;
-	attackDirection = distance < 0f ? -1f : 1f;
-	
-	
-	attackTimer = AttackDuration;
-	playerHitThisAttack = false;
-	bossAnimatedSprite.FlipH = distance < 0f;
-	bossAnimatedSprite.Play("attack");
-	attackCooldownTimer = currentPhase == 2
-	? SecondPhaseAttackCooldown
-	: AttackCooldown;
-	GD.Print("Фаза: " + currentPhase
-	+ " | Пауза между атаками: " + attackCooldownTimer);
+	currentState = BossState.Chasing;
+
+	GD.Print("Босс завершил восстановление.");
 }
+
+TryStartAttack(distance);
+	
+	
+	
+
 
 if (distance < 0f)
 {
@@ -230,9 +224,8 @@ else
 	{
 		velocity.Y += Gravity * (float)delta;
 	}
-if (Engine.GetPhysicsFrames() % 60 == 0)
-	Velocity = velocity;
-	MoveAndSlide();
+Velocity = velocity;
+MoveAndSlide();
 	
 	
 	if (bossAnimatedSprite.Animation == "attack" &&
@@ -253,6 +246,39 @@ else
 }
 	
 }
+private void TryStartAttack(float distance)
+{
+	if (currentState != BossState.Chasing ||
+		attackCooldownTimer > 0f)
+	{
+		return;
+	}
+
+	float absoluteDistance = Mathf.Abs(distance);
+
+	if (absoluteDistance <= AttackRange)
+	{
+		StartNormalAttack(distance);
+	}
+}
+private void StartNormalAttack(float distance)
+{
+	currentState = BossState.Attacking;
+
+	attackDirection = distance < 0f ? -1f : 1f;
+
+	attackTimer = AttackDuration;
+	playerHitThisAttack = false;
+
+	bossAnimatedSprite.FlipH = distance < 0f;
+	bossAnimatedSprite.Stop();
+	bossAnimatedSprite.Play("attack");
+
+	bossHitbox.SetDeferred(
+		Area2D.PropertyName.Monitoring,
+		true
+	);
+}
 
 private void UpdatePhase()
 {
@@ -265,6 +291,7 @@ private void UpdatePhase()
 	if (health <= MaxHealth / 2 && !isTransitioning)
 	{
 		isTransitioning = true;
+		bossHitbox.SetDeferred(Area2D.PropertyName.Monitoring, false);
 		transitionTimer = 3.2f;
 		GD.Print("НАЧАЛО ПЕРЕХОДА ВО ВТОРУЮ ФАЗУ!");
 	}
@@ -308,20 +335,22 @@ private void OnBossAnimationFinished()
 	if (bossAnimatedSprite.Animation == "attack" &&
 		currentState == BossState.Attacking)
 	{
-		currentState = BossState.Chasing;
+		bossHitbox.SetDeferred(
+			Area2D.PropertyName.Monitoring,
+			false
+		);
 
-		GD.Print("Босс завершил атаку. Состояние: " + currentState);
+		currentState = BossState.Recovering;
+
+		attackCooldownTimer = currentPhase == 2
+			? SecondPhaseAttackCooldown
+			: AttackCooldown;
+
+		GD.Print("Босс начал восстановление.");
 	}
 }
 private void OnBossFrameChanged()
 {
-	if (bossAnimatedSprite.Animation == "attack"
-		&& bossAnimatedSprite.Frame == 4)
-	{
-		GD.Print("МЕЧ ДОСТИГ МОМЕНТА УДАРА!");
-	}
+	CheckAttackContact();
 }
-
-
-	
 }
