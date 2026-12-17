@@ -20,10 +20,22 @@ public partial class Boss : CharacterBody2D
 	private const int HitEnd = 38;
 	private bool playerHitThisAttack = false;
 	private float attackDirection = 1f;
+	// Параметры комбо
+	private int currentComboHit = 0;
+	private const int ComboHitCount = 5;
+	private bool lastAttackWasCombo = false;
+	[Export] public bool TestCombo = false;
+	[Export(PropertyHint.Range, "0,1,0.05")]
+	public float ComboChance = 0.35f;
+	[Export] public int NormalAttackDamage = 30;
+	[Export] public int ComboAttackDamage = 30;
+	[Export] public int ComboFinalHitDamage = 50;
+
 	private enum BossState
 {
 	Chasing,
 	Attacking,
+	Combo,
 	Recovering,
 	Charging,
 	Transitioning,
@@ -35,6 +47,7 @@ private BossState currentState = BossState.Chasing;
 [Export] public float Gravity = 1200f;
 [Export] public float MoveSpeed = 100f;
 [Export] public float SecondPhaseMoveSpeed = 140f;
+[Export] public float ComboMoveSpeed = 80f;
 [Export] public float DetectionRange = 800f;
 [Export] public float StopDistance = 180f;
 
@@ -68,13 +81,28 @@ private float attackCooldownTimer = 0f;
 
 private bool IsAttackPlaying =>
 	!isDead && !isTransitioning &&
-	currentState == BossState.Attacking &&
+	(currentState == BossState.Attacking ||
+	 currentState == BossState.Combo) &&
 	bossAnimatedSprite.Animation == "attack" &&
 	bossAnimatedSprite.IsPlaying();
 
 private bool InHitWindow =>
 	IsAttackPlaying && bossAnimatedSprite.Frame >= HitStart &&
 	bossAnimatedSprite.Frame <= HitEnd;
+	private int GetAttackDamage()
+{
+	if (currentState == BossState.Combo)
+	{
+		if (currentComboHit == ComboHitCount)
+		{
+			return ComboFinalHitDamage;
+		}
+
+		return ComboAttackDamage;
+	}
+
+	return NormalAttackDamage;
+}
 
 private void OnBossHit(Node2D body)
 {
@@ -83,7 +111,7 @@ private void OnBossHit(Node2D body)
 		return;
 
 	playerHitThisAttack = true;
-	knight.TakeDamage(30);
+	knight.TakeDamage(GetAttackDamage());
 }
 
 private void CheckAttackContact()
@@ -163,7 +191,9 @@ CheckAttackContact();
 
 float distance = player.GlobalPosition.X - GlobalPosition.X;
 
-float hitDirection = currentState == BossState.Attacking
+float hitDirection =
+	(currentState == BossState.Attacking ||
+	 currentState == BossState.Combo)
 	? attackDirection
 	: (distance < 0f ? -1f : 1f);
 
@@ -210,6 +240,14 @@ if (currentState == BossState.Chasing
 		: MoveSpeed;
 
 	velocity.X = Mathf.Sign(distance) * currentSpeed;
+}
+else if (currentState == BossState.Combo
+	&& IsAttackPlaying
+	&& bossAnimatedSprite.Frame >= 15
+	&& bossAnimatedSprite.Frame <= 30
+	&& distance * attackDirection > StopDistance)
+{
+	velocity.X = attackDirection * ComboMoveSpeed;
 }
 else
 {
@@ -258,19 +296,50 @@ private void TryStartAttack(float distance)
 
 	if (absoluteDistance <= AttackRange)
 	{
-		StartNormalAttack(distance);
+		if (TestCombo ||
+			(!lastAttackWasCombo && GD.Randf() < ComboChance))
+		{
+			lastAttackWasCombo = true;
+			StartComboAttack(distance);
+		}
+		else
+		{
+			lastAttackWasCombo = false;
+			StartNormalAttack(distance);
+		}
 	}
 }
 private void StartNormalAttack(float distance)
 {
 	currentState = BossState.Attacking;
 
+	PlayAttackStrike(distance);
+}
+
+private void StartComboAttack(float distance)
+{
+	currentState = BossState.Combo;
+	currentComboHit = 1;
+
+	PlayAttackStrike(distance);
+
+	GD.Print("Начало комбо TALON");
+}
+
+private void PlayAttackStrike(float distance)
+{
 	attackDirection = distance < 0f ? -1f : 1f;
 
 	attackTimer = AttackDuration;
 	playerHitThisAttack = false;
 
-	bossAnimatedSprite.FlipH = distance < 0f;
+	bossAnimatedSprite.FlipH = attackDirection < 0f;
+
+	bossHitbox.Position = new Vector2(
+		297f * attackDirection,
+		-150f
+	);
+
 	bossAnimatedSprite.Stop();
 	bossAnimatedSprite.Play("attack");
 
@@ -332,22 +401,54 @@ public void TakeDamage(int damage)
 }
 private void OnBossAnimationFinished()
 {
-	if (bossAnimatedSprite.Animation == "attack" &&
-		currentState == BossState.Attacking)
+	if (isDead || isTransitioning ||
+		player is not Player knight || knight.IsDead)
 	{
-		bossHitbox.SetDeferred(
-			Area2D.PropertyName.Monitoring,
-			false
-		);
-
-		currentState = BossState.Recovering;
-
-		attackCooldownTimer = currentPhase == 2
-			? SecondPhaseAttackCooldown
-			: AttackCooldown;
-
-		GD.Print("Босс начал восстановление.");
+		return;
 	}
+
+	if (bossAnimatedSprite.Animation != "attack")
+	{
+		return;
+	}
+
+	if (currentState == BossState.Combo)
+	{
+		if (currentComboHit < ComboHitCount)
+		{
+			currentComboHit++;
+
+			float distance =
+				player.GlobalPosition.X - GlobalPosition.X;
+
+			PlayAttackStrike(distance);
+
+			GD.Print("Удар комбо: " + currentComboHit);
+
+			return;
+		}
+
+		GD.Print("Комбо завершено");
+		currentComboHit = 0;
+	}
+	else if (currentState != BossState.Attacking)
+	{
+		return;
+	}
+
+	bossHitbox.SetDeferred(
+		Area2D.PropertyName.Monitoring,
+		false
+	);
+
+	currentState = BossState.Recovering;
+
+	attackCooldownTimer = currentPhase == 2
+		? SecondPhaseAttackCooldown
+		: AttackCooldown;
+
+	GD.Print("Босс начал восстановление.");
+	
 }
 private void OnBossFrameChanged()
 {
